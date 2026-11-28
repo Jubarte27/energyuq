@@ -26,4 +26,4 @@ git pull --rebase
 git submodule update --init
 
 ./hpc-benchmarks/initialize.sh
-./hpc-benchmarks/compile-hpc-benchmarks.sh "$@"
+./hpc-benchmarks/compile.sh "$@"

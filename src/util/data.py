@@ -157,6 +157,12 @@ class EnergyUQCampaign:
     def sampler(self) -> SCSampler:
         return cast(SCSampler, self.campaign.get_active_sampler())
 
+    def get_collation_result(self):
+        return self.campaign.get_collation_result()
+
+    def get_last_analysis(self):
+        return self.campaign.get_last_analysis()
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self.campaign, name)
 

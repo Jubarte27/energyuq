@@ -85,3 +85,8 @@ execlog
 
 runs
 final_runs
+final_runs.*
+reports
+final
+
+output.png

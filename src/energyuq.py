@@ -197,7 +197,7 @@ def refine_sampling_plan(
     min_number_of_samples: int = -1,
     max_number_of_refinements: int = 200,
     mean_tol: float = 0.01,
-    var_tol: float = 0.05,
+    var_tol: float = 0.01,
     patience: int = 4,
     relaxed_patience: int = 3,
     stable_mode: str = "relaxed",
@@ -208,6 +208,11 @@ def refine_sampling_plan(
 
     def ensure_order_two():
         print("Ensuring at least order 2")
+        if not hasattr(sampler, "admissible_idx"):
+            nonlocal why
+            why = "compute admissible_idx"
+            if not advance_and_save():
+                return False
         adm = np.array(sampler.admissible_idx)
         if adm.size == 0:
             return
@@ -348,6 +353,9 @@ def refine_sampling_plan(
         return True
 
 
+    if force_two:
+        ensure_order_two()
+
     while len(analysis.adaptation_errors) < 3:
         why = "too few runs"
         if not advance_and_save():
@@ -362,9 +370,6 @@ def refine_sampling_plan(
         why = "min samples"
         if not advance_and_save():
             return is_converged()
-
-    if force_two:
-        ensure_order_two()
 
     while not is_converged():
         why = "not converged"

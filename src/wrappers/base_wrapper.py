@@ -30,11 +30,13 @@ def prepare_and_execute(machine: Machine, program: type[Program], params: Execut
         times.append(r["time"])
         edps.append(r["EDP"])
     return {
-        "energy_uj": sum(energies) / len(energies),
-        "EDP": sum(edps) / len(edps),
-        "time": sum(times) / len(times),
+        "energy_uj": mean(energies),
+        "EDP": mean(edps),
+        "time": mean(times),
     }
 
+def mean(arr):
+    return sum(arr) / len(arr)
 
 def set_boost(machine: Machine, value: int):
     if machine.boost_setter == "cpufreq":
