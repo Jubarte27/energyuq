@@ -1,25 +1,32 @@
 import subprocess
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from textwrap import indent
 from time import perf_counter
 
-from ..machines import Machine
+from ..machines import Machine, ParamSpec, default_machine_params
 from ..programs import Program
 from ..util.data import EnergyReading, ExecutionParams, compute_edp
-from ..util.system import try_exec, try_exec_shell
 
 
-def prepare_and_execute(machine: Machine, program: type[Program], params: ExecutionParams, args: None | Iterable[str], repeats: int = 1):
+def prepare_and_execute(
+    machine: Machine,
+    program: type[Program],
+    params: ExecutionParams,
+    args: None | Iterable[str],
+    repeats: int = 1,
+    param_specs: Mapping[str, ParamSpec] | None = None,
+):
     if not args:
         args = []
 
-    cpu_set(machine, params.freq_level)
-    set_boost(machine, params.boost)
-    if params.numa is not None and machine.has_numa:
-        set_numa(machine, params.numa)
+    specs = default_machine_params() if param_specs is None else param_specs
+    for name, value in params.values.items():
+        spec = specs.get(name)
+        if spec is not None and spec.enabled(machine):
+            spec.apply(machine, value, params.env)
 
     n = max(1, int(repeats))
     energies, times, edps = [], [], []
@@ -37,50 +44,6 @@ def prepare_and_execute(machine: Machine, program: type[Program], params: Execut
 
 def mean(arr):
     return sum(arr) / len(arr)
-
-def set_boost(machine: Machine, value: int):
-    if machine.boost_setter == "cpufreq":
-        boost = "0" if machine.turbo_boost[value] == "false" else "1"
-        Path("/sys/devices/system/cpu/cpufreq/boost").write_text(boost)
-        return machine.boost_setter
-    if machine.boost_setter == "intel_pstate":
-        boost = "1" if machine.turbo_boost[value] == "false" else "0"
-        Path("/sys/devices/system/cpu/intel_pstate/no_turbo").write_text(boost)
-        return machine.boost_setter
-
-    raise RuntimeError(f"Unable to use {machine.boost_setter} for setting turbo boost, do i have permission?")
-
-def set_numa(machine: Machine, value: int):
-    if machine.numa_setter == "sysctl":
-        numa = "0" if machine.numactl[value] == "false" else "1"
-        if try_exec([["sudo", "/sbin/sysctl", f"kernel.numa_balancing={numa}"]]):
-            return machine.numa_setter
-
-    raise RuntimeError(f"Unable to use {machine.numa_setter} for setting numa balancing, do i have permission?")
-    
-
-def set_freq(machine: Machine, frequency):
-    if machine.freq_setter == "cpufreq-set" and try_exec_shell([
-        "; ".join(f"cpufreq-set --cpu {cpu} --governor userspace" for cpu in range(machine.max_threads)),
-        "; ".join(f"cpufreq-set --cpu {cpu} --freq {frequency}" for cpu in range(machine.max_threads))
-    ]):
-        return machine.freq_setter
-
-    if machine.freq_setter == "cpupower" and try_exec_shell([
-        f"cpupower frequency-set --governor userspace; cpupower frequency-set --freq {frequency}"
-    ]):
-        return machine.freq_setter
-
-    if machine.freq_getter == "slurm":
-        return machine.freq_setter
-
-    raise RuntimeError(
-        f"Unable to use {machine.freq_setter} for setting cpu frequency, "
-        "do i have permission?"
-    )
-
-def cpu_set(machine: Machine, freq_level: int):
-    set_freq(machine, machine.freq[freq_level])
 
 
 def pick_reader(machine: Machine):

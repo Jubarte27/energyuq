@@ -19,7 +19,7 @@ class ExecuteSH(Program):
         numa = params.machine.numactl[params.numa] if params.numa is not None else "false"
         return run(
             [execute, cls.name, str(params.n_threads), str(freq), str(boost), str(numa)],
-            env=os.environ | {"OMP_PLACES": places, "OMP_PROC_BIND": proc_bind},
+            env=os.environ | {"OMP_PLACES": places, "OMP_PROC_BIND": proc_bind} | params.env,
             capture_output=True,
             text=True,
             check=False

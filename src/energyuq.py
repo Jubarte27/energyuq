@@ -1,9 +1,10 @@
 import datetime
 import json
+import sys
+from collections.abc import Mapping
 from contextlib import redirect_stdout
 from pathlib import Path
-import sys
-from typing import Any, cast
+from typing import cast
 
 import chaospy as cp
 import easyvvuq as uq
@@ -13,7 +14,7 @@ from easyvvuq.sampling.stochastic_collocation import SCSampler
 
 from src.util.system import pack_dir
 
-from .machines.machine import Machine, load_machine, save_machine
+from .machines import Machine, ParamSpec, active_params, load_machine, save_machine
 from .programs.program import Program
 from .util.constants import QOI, QOIS, RESULTS_DIR, params_type, vary_type
 from .util.data import EnergyUQCampaign, ExecuteWrapper
@@ -28,48 +29,47 @@ def create_dir(path: Path | str) -> Path:
 
 
 def default_params(
-    machine: Machine, numa: bool = False
+    machine: Machine,
+    param_specs: Mapping[str, ParamSpec] | None = None,
 ) -> tuple[params_type, vary_type]:
-    params: params_type = {
-        "N_THREADS": {"type": "integer", "default": machine.max_threads},
-        "CLK": {"type": "integer", "default": len(machine.freq) - 1},
-        "PLACES": {"type": "integer", "default": len(machine.places) - 1},
-        "BINDING": {"type": "integer", "default": len(machine.proc_bind) - 1},
-        "BOOST": {"type": "integer", "default": len(machine.turbo_boost) - 1},
-    }
-    vary: vary_type = {
-        "N_THREADS": cp.DiscreteUniform(1, machine.max_threads),
-        "CLK": cp.DiscreteUniform(0, len(machine.freq) - 1),
-        "PLACES": cp.DiscreteUniform(0, len(machine.places) - 1),
-        "BINDING": cp.DiscreteUniform(0, len(machine.proc_bind) - 1),
-        "BOOST": cp.DiscreteUniform(0, len(machine.turbo_boost) - 1),
-    }
-    if numa and machine.has_numa:
-        params["NUMA"] = {"type": "integer", "default": len(machine.numactl) - 1}
-        vary["NUMA"] = cp.DiscreteUniform(0, len(machine.numactl) - 1)
-
+    params: params_type = {}
+    vary: vary_type = {}
+    for spec in active_params(machine, param_specs):
+        low, high = spec.bounds(machine)
+        params[spec.name] = {"type": "integer", "default": spec.default_value(machine)}
+        vary[spec.name] = cp.DiscreteUniform(low, high)
     return params, vary
 
-def make_wrapper(program: type[Program], machine: Machine, parent_path: Path, repeats: int = 1):
+def make_wrapper(
+    program: type[Program],
+    machine: Machine,
+    parent_path: Path,
+    repeats: int = 1,
+    param_specs: Mapping[str, ParamSpec] | None = None,
+):
     def wrapper(params: dict):
         params_str = " and ".join(f"{k} = {v}" for k, v in params.items())
         print(f"Running {program.name} on {machine.name} with {params_str}")
         file_path = next_file(parent_path, program.name)
         with open(file_path.as_posix(), "w") as f, redirect_stdout(f):
-            easy_wrapper.main(program, machine, repeats=repeats)
+            easy_wrapper.main(program, machine, repeats=repeats, param_specs=param_specs)
     return wrapper
 
 def energy_wraper_actions(
-    program: type[Program], machine: Machine, root: Path, numa: bool = False, repeats: int = 1,
+    program: type[Program],
+    machine: Machine,
+    root: Path,
+    repeats: int = 1,
+    param_specs: Mapping[str, ParamSpec] | None = None,
 ) -> Actions:
-    params_def, _ = default_params(machine, numa=numa)
-    template = ",".join(f"${param}" for param in params_def)
+    params_def, _ = default_params(machine, param_specs=param_specs)
+    template = json.dumps({param: f"${param}" for param in params_def}, indent=2)
 
     Path("easy").mkdir(parents=True, exist_ok=True)
-    Path("easy/energy.template").write_text(f"{template}\n")
+    Path("easy/energy.json.template").write_text(f"{template}\n")
 
     encoder = uq.encoders.GenericEncoder(
-        template_fname="easy/energy.template", delimiter="$", target_filename="input.csv"
+        template_fname="easy/energy.json.template", delimiter="$", target_filename="input.json"
     )
     decoder = uq.decoders.SimpleCSV(target_filename="output.csv", output_columns=QOIS)
 
@@ -79,7 +79,7 @@ def energy_wraper_actions(
     return Actions(
         CreateRunDirectory(root=campaign_path(root), flatten=True),
         Encode(encoder),
-        ExecuteWrapper(make_wrapper(program, machine, parent_path, repeats=repeats)),
+        ExecuteWrapper(make_wrapper(program, machine, parent_path, repeats=repeats, param_specs=param_specs)),
         Decode(decoder),
     )
 
@@ -95,18 +95,18 @@ def create_campaign(
     program: type[Program],
     machine: Machine,
     root: Path,
-    numa: bool = False,
     qoi: str = QOI,
     qois: list[str] = QOIS,
     params_vary: tuple[params_type,vary_type] | None = None,
     actions: Actions | None = None,
     repeats: int = 1,
+    param_specs: Mapping[str, ParamSpec] | None = None,
 ) -> EnergyUQCampaign:
     path = campaign_path(root)
     create_dir(path)
     change_dir_permissions(path, 0o755)
 
-    params, vary = default_params(machine, numa=numa) if params_vary is None else params_vary
+    params, vary = default_params(machine, param_specs=param_specs) if params_vary is None else params_vary
     campaign = uq.Campaign(
         name="energy",
         db_location="sqlite:///" + path.as_posix() + "/campaign.db",
@@ -117,7 +117,11 @@ def create_campaign(
         campaign.add_app(
             name=campaign.campaign_name,
             params=params,
-            actions=energy_wraper_actions(program, machine, root, numa=numa, repeats=repeats) if actions is None else actions,
+            actions=(
+                energy_wraper_actions(program, machine, root, repeats=repeats, param_specs=param_specs)
+                if actions is None
+                else actions
+            ),
         )
         sampler = uq.sampling.SCSampler(
             vary=vary,
@@ -133,10 +137,10 @@ def create_campaign(
         campaign=campaign,
         root_path=root,
         machine=machine,
-        numa=numa,
         qoi=qoi,
         qois=qois,
         repeats=repeats,
+        param_specs=param_specs,
     )
 
 
@@ -144,18 +148,26 @@ def prepare_campaign(
     program: type[Program],
     machine: Machine,
     root: Path,
-    numa: bool = False,
     qoi: str = QOI,
     qois: list[str] = QOIS,
     params_vary: tuple[params_type,vary_type] | None = None,
     actions: Actions | None = None,
     repeats: int = 1,
+    param_specs: Mapping[str, ParamSpec] | None = None,
 ) -> EnergyUQCampaign:
     """
     Creates a campaign and runs the first execution
     """
     campaign = create_campaign(
-        program, machine, root, numa=numa, qoi=qoi, qois=qois, params_vary=params_vary, actions=actions, repeats=repeats
+        program,
+        machine,
+        root,
+        qoi=qoi,
+        qois=qois,
+        params_vary=params_vary,
+        actions=actions,
+        repeats=repeats,
+        param_specs=param_specs,
     )
 
     campaign.execute(sequential=True).collate(progress_bar=True)
@@ -421,12 +433,12 @@ def create(
     /,
     dir: str | None = None,
     resume: bool = False,
-    numa: bool = False,
     qoi: str = QOI,
     qois: list[str] = QOIS,
     params_vary: tuple[params_type,vary_type] | None = None,
     actions: Actions | None = None,
     repeats: int = 1,
+    param_specs: Mapping[str, ParamSpec] | None = None,
 ) -> tuple[EnergyUQCampaign, uq.analysis.SCAnalysis]:
     if resume:
         target_dir = Path(dir) if dir else latest_dir(RESULTS_DIR, "energy")
@@ -436,7 +448,7 @@ def create(
             or (target_dir / "analysis").exists()
         ):
             print(f"Resuming campaign from {target_dir.as_posix()}...")
-            c, a, _ = load(program, machine, "energy", dir=target_dir)
+            c, a, _ = load(program, machine, "energy", dir=target_dir, param_specs=param_specs)
             return c, a
         elif dir is not None:
             raise FileNotFoundError(f"Cannot resume: checkpoint directory '{dir}' not found or invalid")
@@ -446,21 +458,16 @@ def create(
     root = run_dir(dir=dir)
     create_dir(root)
 
-    if numa and not machine.has_numa:
-        print("Warning: NUMA balancing not available on this machine.")
-
-    use_numa = numa and machine.has_numa
-
     campaign = prepare_campaign(
         program,
         machine,
         root,
-        numa=use_numa,
         qoi=qoi,
         qois=qois,
         params_vary=params_vary,
         actions=actions,
         repeats=repeats,
+        param_specs=param_specs,
     )
 
     analysis = prepare_analysis(campaign)
@@ -484,7 +491,6 @@ def save(
 
     save_machine(campaign.machine, path)
 
-    (path / "numa").write_text("1" if campaign.numa else "0")
     (path / "qoi").write_text(f"{campaign.qoi}:{','.join(campaign.qois)}")
     (path / "repeats").write_text(str(campaign.repeats))
  
@@ -536,6 +542,7 @@ def load(
     campaign_name: str = "energy",
     /,
     dir: str | Path | None = None,
+    param_specs: Mapping[str, ParamSpec] | None = None,
 ) -> tuple[EnergyUQCampaign, uq.analysis.SCAnalysis, Machine]:
     if not dir:
         path = latest_dir(RESULTS_DIR, campaign_name)
@@ -552,8 +559,6 @@ def load(
     loaded_machine = load_machine(path)
     machine = loaded_machine if loaded_machine is not None else default_machine
 
-    numa_path = path / "numa"
-    numa = numa_path.is_file() and numa_path.read_text() == "1"
     qoi_path = path / "qoi"
     if qoi_path.is_file():
         raw = qoi_path.read_text().split(":")
@@ -566,7 +571,7 @@ def load(
     repeats = int(repeats_path.read_text().strip()) if repeats_path.is_file() else 1
 
     campaign = create_campaign(
-        program, machine, path, numa=numa, qoi=qoi, qois=qois, repeats=repeats
+        program, machine, path, qoi=qoi, qois=qois, repeats=repeats, param_specs=param_specs
     )
 
     sampler_path = path / "sampler"
@@ -595,6 +600,9 @@ def resume(
     campaign_name: str = "energy",
     /,
     dir: str | Path | None = None,
+    param_specs: Mapping[str, ParamSpec] | None = None,
 ) -> tuple[EnergyUQCampaign, uq.analysis.SCAnalysis]:
-    campaign, analysis, _ = load(program, default_machine, campaign_name, dir=dir)
+    campaign, analysis, _ = load(
+        program, default_machine, campaign_name, dir=dir, param_specs=param_specs
+    )
     return campaign, analysis

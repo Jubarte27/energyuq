@@ -1,0 +1,7 @@
+{
+  "N_THREADS": "$N_THREADS",
+  "CLK": "$CLK",
+  "PLACES": "$PLACES",
+  "BINDING": "$BINDING",
+  "BOOST": "$BOOST"
+}

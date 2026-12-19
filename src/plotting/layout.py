@@ -109,15 +109,8 @@ class PlotterLayoutMixin:
     def get_result_params(self, result: EasyResult, df: DataFrame | None = None) -> list[str]:
         """Identify which parameter names belong to the given result and are present in df."""
         df = result.df
-        df_cols: list[str] = []
-        df_cols = [c[0] if isinstance(c, tuple) else c for c in df.columns]
-
-        sampler_params = get_sampler_params(result)
-        candidates = sampler_params
-
-        known = ["N_THREADS", "CLK", "PLACES", "BINDING", "BOOST", "NUMA"]
-        matching = [c for c in df_cols if c in known or c in candidates]
-        return matching
+        df_cols = {c[0] if isinstance(c, tuple) else c for c in df.columns}
+        return [c for c in get_sampler_params(result) if c in df_cols]
 
 
     def colors_for(self, qoi: str) -> dict[str, tuple[str, str, str, str]]:

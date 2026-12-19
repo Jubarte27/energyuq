@@ -108,7 +108,6 @@ if __name__ == "__main__":
         mach,
         dir=args.dir,
         resume=args.resume,
-        numa=True,
         repeats=args.repeats,
     )
 

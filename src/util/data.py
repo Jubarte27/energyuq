@@ -1,6 +1,6 @@
 import os
-from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, is_dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass, field, is_dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -15,6 +15,7 @@ from pandas import DataFrame
 from src.util.constants import QOI, QOIS
 
 from ..machines.machine import Machine
+from ..machines.params import ParamSpec, default_machine_params
 
 
 def compute_edp(energy_uj: Any, time: Any) -> Any:
@@ -49,58 +50,41 @@ def to_serializable_primitive(obj: Any) -> Any:
 @dataclass
 class ExecutionParams:
     machine: Machine
-    n_threads: int
-    freq_level: int
-    boost: int
-    place_wideness: int
-    binding: int
-    numa: int | None = None
+    values: dict[str, int] = field(default_factory=dict)
+    env: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def n_threads(self) -> int:
+        return self.values.get("N_THREADS", self.machine.max_threads)
+
+    @property
+    def freq_level(self) -> int:
+        return self.values.get("CLK", len(self.machine.freq) - 1)
+
+    @property
+    def place_wideness(self) -> int:
+        return self.values.get("PLACES", len(self.machine.places) - 1)
+
+    @property
+    def binding(self) -> int:
+        return self.values.get("BINDING", len(self.machine.proc_bind) - 1)
+
+    @property
+    def boost(self) -> int:
+        return self.values.get("BOOST", len(self.machine.turbo_boost) - 1)
+
+    @property
+    def numa(self) -> int | None:
+        return self.values.get("NUMA")
 
     @classmethod
     def from_dict(cls, machine: Machine, data: dict[str, Any]) -> "ExecutionParams":
-        n_threads = int(data.get("N_THREADS", data.get("THREADS", machine.max_threads)))
-        freq_level = int(data.get("CLK", data.get("CLK_LEVEL", len(machine.freq) - 1)))
-        place_wideness = int(data.get("PLACES", len(machine.places) - 1))
-        binding = int(data.get("BINDING", len(machine.proc_bind) - 1))
-        boost = int(data.get("BOOST", len(machine.turbo_boost) - 1))
-        numa_raw = data.get("NUMA")
-        numa = int(numa_raw) if numa_raw is not None and str(numa_raw).strip() != "" else None
-        return cls(
-            machine=machine,
-            n_threads=n_threads,
-            freq_level=freq_level,
-            place_wideness=place_wideness,
-            binding=binding,
-            boost=boost,
-            numa=numa,
-        )
-
-    @classmethod
-    def from_args(cls, machine: Machine, args: Sequence[Any]) -> "ExecutionParams":
-        def arg(i: int, default: int = 0) -> int:
-            if len(args) > i and str(args[i]).strip() != "":
-                try:
-                    return int(args[i])
-                except (ValueError, TypeError):
-                    return default
-            return default
-
-        numa = None
-        if len(args) > 5 and str(args[5]).strip() != "":
-            try:
-                numa = int(args[5])
-            except (ValueError, TypeError):
-                numa = None
-
-        return cls(
-            machine=machine,
-            n_threads=arg(0, machine.max_threads),
-            freq_level=arg(1, len(machine.freq) - 1),
-            place_wideness=arg(2, len(machine.places) - 1),
-            binding=arg(3, len(machine.proc_bind) - 1),
-            boost=arg(4, len(machine.turbo_boost) - 1),
-            numa=numa,
-        )
+        values = {
+            str(k): int(v)
+            for k, v in data.items()
+            if v is not None and str(v).strip() != ""
+        }
+        return cls(machine=machine, values=values)
 
 class ExecuteWrapper:
     def __init__(self, function: Callable[[dict[str, Any]], Any]):
@@ -140,18 +124,20 @@ class EnergyUQCampaign:
         campaign: Campaign,
         root_path: Path | str,
         machine: Machine,
-        numa: bool = False,
         qoi: str = QOI,
         qois: list[str] = QOIS,
         repeats: int = 1,
+        param_specs: Mapping[str, ParamSpec] | None = None,
     ):
         self.campaign: Campaign = campaign
         self.root_path = Path(root_path)
         self.machine: Machine = machine
-        self.numa = numa
         self.qoi = qoi
         self.qois = qois
         self.repeats = repeats
+        self.param_specs: dict[str, ParamSpec] = (
+            dict(param_specs) if param_specs is not None else default_machine_params()
+        )
 
     @property
     def sampler(self) -> SCSampler:
@@ -171,7 +157,7 @@ class EnergyUQCampaign:
         return (
             f"EnergyUQCampaign(name={camp_name!r}, "
             f"root_path={self.root_path}, machine={self.machine.name}, "
-            f"numa={self.numa}, qoi={self.qoi}, repeats={self.repeats} "
+            f"qoi={self.qoi}, repeats={self.repeats} "
         )
 
 @dataclass
