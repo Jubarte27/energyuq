@@ -19,6 +19,7 @@ from .programs.program import Program
 from .util.constants import QOI, QOIS, RESULTS_DIR, params_type, vary_type
 from .util.data import EnergyUQCampaign, ExecuteWrapper
 from .util.path import change_dir_permissions, latest_dir, next_dir, next_file
+from .util.sc_analysis import DiscreteSCAnalysis
 from .wrappers import easy_wrapper
 
 
@@ -176,9 +177,7 @@ def prepare_campaign(
 
 def prepare_analysis(campaign: EnergyUQCampaign) -> uq.analysis.SCAnalysis:
     sampler: SCSampler = cast(SCSampler, campaign.get_active_sampler())
-    analysis = uq.analysis.SCAnalysis(sampler=sampler, qoi_cols=campaign.qois)
-    # if not hasattr(analysis, "l_norm"):
-    #     analysis.l_norm = sampler.l_norm
+    analysis = DiscreteSCAnalysis(sampler=sampler, qoi_cols=campaign.qois)
     return analysis
 
 
