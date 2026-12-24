@@ -115,15 +115,14 @@ def _available_programs(machine: Machine, slurm: bool=True) -> Machine:
     freq_tool = None
     energy_tool = None
     boost_tool = None
+    numa_tool = None
+
     if slurm:
-        freq_tool="slurm"
+        freq_tool = "slurm"
     elif which("cpufreq-set"):
         freq_tool = "cpufreq-set"
     elif which("cpupower"):
         freq_tool = "cpupower"
-
-    if freq_tool is None:
-        raise RuntimeError("Unable to use cpufreq-set or cpupower, do i have permission?")
 
     if _check_rapl(machine):
         energy_tool = "intel-rapl"
@@ -135,8 +134,9 @@ def _available_programs(machine: Machine, slurm: bool=True) -> Machine:
         boost_tool = "cpufreq"
     elif _check_intel_pstate_boost():
         boost_tool = "intel_pstate"
-    else:
-        raise RuntimeError("Couldn't find a way to set boost, do i have permission?")
+
+    if machine.has_numa and Path("/sbin/sysctl").exists() and which("sudo"):
+        numa_tool = "sysctl"
 
     if energy_tool is None:
         raise RuntimeError("Couldn't find a way to read energy counters, do i have permission?")
@@ -146,7 +146,8 @@ def _available_programs(machine: Machine, slurm: bool=True) -> Machine:
         freq_setter=freq_tool,
         energy_reader=energy_tool,
         energy_accum=energy_tool,
-        boost_setter=boost_tool
+        boost_setter=boost_tool,
+        numa_setter=numa_tool,
     )
 
 
@@ -221,7 +222,7 @@ def guess_machine() -> Machine:
         or [-1]
     )
     places = _environment_list("ENERGYUQ_MACHINE_PLACES", str) or ["threads", "cores", "sockets"]
-    proc_bind = _environment_list("ENERGYUQ_MACHINE_PROC_BIND", str) or ["true", "close", "spread", "false"]
+    proc_bind = _environment_list("ENERGYUQ_MACHINE_PROC_BIND", str) or ["close", "spread"]
 
     return _available_programs(Machine(
         name=name,

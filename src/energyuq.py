@@ -14,7 +14,15 @@ from easyvvuq.sampling.stochastic_collocation import SCSampler
 
 from src.util.system import pack_dir
 
-from .machines import Machine, ParamSpec, active_params, load_machine, save_machine
+from .machines import (
+    Machine,
+    ParamSpec,
+    active_params,
+    export_param_modes,
+    import_param_modes,
+    load_machine,
+    save_machine,
+)
 from .programs.program import Program
 from .util.constants import QOI, QOIS, RESULTS_DIR, params_type, vary_type
 from .util.data import EnergyUQCampaign, ExecuteWrapper
@@ -492,6 +500,8 @@ def save(
 
     (path / "qoi").write_text(f"{campaign.qoi}:{','.join(campaign.qois)}")
     (path / "repeats").write_text(str(campaign.repeats))
+    with open(path / "param_modes.json", "w", encoding="utf-8") as f:
+        json.dump(export_param_modes(campaign.param_specs), f, indent=2)
  
     analysis.save_state((path / "analysis").as_posix())
 
@@ -568,6 +578,11 @@ def load(
 
     repeats_path = path / "repeats"
     repeats = int(repeats_path.read_text().strip()) if repeats_path.is_file() else 1
+
+    param_modes_path = path / "param_modes.json"
+    if param_specs is None and param_modes_path.is_file():
+        with open(param_modes_path, encoding="utf-8") as f:
+            param_specs = import_param_modes(machine, json.load(f))
 
     campaign = create_campaign(
         program, machine, path, qoi=qoi, qois=qois, repeats=repeats, param_specs=param_specs

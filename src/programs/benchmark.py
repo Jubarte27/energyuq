@@ -11,15 +11,28 @@ class ExecuteSH(Program):
     @classmethod
     def run(cls, params: ExecutionParams, args: Iterable[str]) -> CompletedProcess[str]:
         execute = f"{os.path.dirname(__file__)}/../../hpc-benchmarks/execute.sh"
-        print(f"Running {cls.name} with {params.n_threads} threads")
-        proc_bind = params.machine.proc_bind[params.binding]
-        places = params.machine.places[params.place_wideness]
-        freq = params.machine.freq[params.freq_level]
-        boost = params.machine.turbo_boost[params.boost]
-        numa = params.machine.numactl[params.numa] if params.numa is not None else "false"
+        nt_arg = str(params.n_threads) if "N_THREADS" in params.values else "-"
+        print(f"Running {cls.name} with {nt_arg if nt_arg != '-' else 'default'} threads")
+
+        env = os.environ.copy()
+        if "PLACES" in params.values:
+            env["OMP_PLACES"] = params.machine.places[params.place_wideness]
+        else:
+            env["ENERGYUQ_IGNORE_PLACES"] = "1"
+
+        if "BINDING" in params.values:
+            env["OMP_PROC_BIND"] = params.machine.proc_bind[params.binding]
+        else:
+            env["ENERGYUQ_IGNORE_BINDING"] = "1"
+
+        env.update(params.env)
+
+        freq = str(params.machine.freq[params.freq_level]) if "CLK" in params.values else ""
+        boost = str(params.machine.turbo_boost[params.boost]) if "BOOST" in params.values else ""
+        numa = str(params.machine.numactl[params.numa]) if params.numa is not None else ""
         return run(
-            [execute, cls.name, str(params.n_threads), str(freq), str(boost), str(numa)],
-            env=os.environ | {"OMP_PLACES": places, "OMP_PROC_BIND": proc_bind} | params.env,
+            [execute, cls.name, nt_arg, freq, boost, numa],
+            env=env,
             capture_output=True,
             text=True,
             check=False

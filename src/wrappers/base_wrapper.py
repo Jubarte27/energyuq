@@ -23,10 +23,21 @@ def prepare_and_execute(
         args = []
 
     specs = default_machine_params() if param_specs is None else param_specs
-    for name, value in params.values.items():
+    for name, value in list(params.values.items()):
         spec = specs.get(name)
-        if spec is not None and spec.enabled(machine):
+        if spec is None:
+            continue
+        if spec.mode == "ignore":
+            params.values.pop(name, None)
+            continue
+        if spec.enabled(machine):
             spec.apply(machine, value, params.env)
+
+    for name, spec in specs.items():
+        if spec.mode == "exclude" and spec.enabled(machine):
+            fixed_val = spec.resolved_fixed_value(machine)
+            params.values[name] = fixed_val
+            spec.apply(machine, fixed_val, params.env)
 
     n = max(1, int(repeats))
     energies, times, edps = [], [], []

@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from src import energyuq
-from src.machines import guess_machine
+from src.machines import configure_params, default_machine_params, guess_machine
 from src.programs.benchmark import ExecuteSH
 
 
@@ -87,6 +87,31 @@ def parse_args():
         default=3,
         help="Number of times to run each program per sample; means are returned as qois (default: 3)",
     )
+    available_params = ", ".join(default_machine_params().keys())
+    parser.add_argument(
+        "--include",
+        nargs="+",
+        default=[],
+        metavar="PARAM",
+        help=f"Parameters to include in UQ sampling ({available_params})",
+    )
+    parser.add_argument(
+        "--exclude",
+        nargs="+",
+        default=[],
+        metavar="PARAM[=VALUE]",
+        help=(
+            "Parameters to exclude from UQ sampling while still setting them to a fixed "
+            f"value (default or VALUE) ({available_params})"
+        ),
+    )
+    parser.add_argument(
+        "--ignore",
+        nargs="+",
+        default=[],
+        metavar="PARAM",
+        help=f"Parameters to ignore completely (not sampled and not set) ({available_params})",
+    )
     return parser.parse_args()
 
 
@@ -102,6 +127,17 @@ if __name__ == "__main__":
         raise ValueError(f"Unknown benchmark {args.benchmark}") from e
 
     mach = guess_machine()
+    has_param_flags = bool(args.include or args.exclude or args.ignore)
+    param_specs = (
+        configure_params(
+            mach,
+            include=args.include,
+            exclude=args.exclude,
+            ignore=args.ignore,
+        )
+        if (not args.resume or has_param_flags)
+        else None
+    )
 
     campaign, analysis = energyuq.create(
         benchmark,
@@ -109,6 +145,7 @@ if __name__ == "__main__":
         dir=args.dir,
         resume=args.resume,
         repeats=args.repeats,
+        param_specs=param_specs,
     )
 
     energyuq.refine_and_analyse(
